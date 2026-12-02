@@ -541,6 +541,9 @@
   .tool-name{display:block; font-size:10.5px; font-weight:800; color:#8A6D3B; text-align:center;
     margin-top:2px; line-height:1.15; max-width:100%; overflow-wrap:break-word;}
   .magic-row{margin-top:10px; border-top:1px solid #EADFC8; padding-top:8px;}
+  /* "More colors" row (Sheba's request, 2026-12-02): same divider as the
+     magic-fills row, under the guide palette. */
+  .extra-row{margin-top:10px; border-top:1px solid #EADFC8; padding-top:8px;}
   /* Magic-fill buttons: a soft glossy disc behind the icon, like the
      round blue tool buttons in the references. */
   .magic-row .tool{background:linear-gradient(180deg,#FFFFFF,#F3EAD6);
@@ -3039,6 +3042,24 @@ const MAGIC_FILLS = [
   { id: 'glow', name: 'Glow' }
 ];
 const RAINBOW_COLS = [[255,92,92],[255,165,0],[255,220,32],[94,195,56],[66,148,220],[155,116,179]];
+/* ================= EXTRA COLORS (Sheba's request, Godwin 2026-12-02) ================= */
+/* A "More colors" row under the guide palette, for EVERY coloring tool.
+   The guide palette stays first and unchanged; extras are appended after
+   it, skipping any hex the guide already has, so old saved paintings
+   (which store palette indices in fillLog) still replay exactly. */
+const EXTRA_COLORS = [
+  ['Red','#E53935'], ['Orange','#FB8C00'], ['Yellow','#FDD835'],
+  ['Lime','#7CB342'], ['Green','#43A047'], ['Teal','#00897B'],
+  ['Sky Blue','#29B6F6'], ['Blue','#1E88E5'], ['Navy','#3949AB'],
+  ['Purple','#8E24AA'], ['Pink','#EC407A'], ['Magenta','#D81B60'],
+  ['Brown','#6D4C41'], ['Peach','#FFCCBC'], ['Gray','#78909C'],
+  ['Black','#212121']
+];
+function activePalette(){
+  const guideHex = new Set(currentPage.palette.map(([, h]) => h.toLowerCase()));
+  return currentPage.palette.concat(
+    EXTRA_COLORS.filter(([, h]) => !guideHex.has(h.toLowerCase())));
+}
 function hash2(x, y){ const h = (x * 374761393 + y * 668265263) ^ (x * y * 974634); return ((h >>> 0) % 1000) / 1000; }
 function magicColorAt(kind, x, y, box){
   const h = Math.max(1, box.y1 - box.y0);
@@ -3343,7 +3364,7 @@ function selectTool(btn, kind, idx, magic){
   if (kind === 'eraser') label = 'Eraser';
   else if (kind === 'magic') label = (MAGIC_FILLS.find(m => m.id === magic) || {}).name + ' magic';
   else if (kind === 'glitter-brush') label = 'Glitter Brush';
-  else label = currentPage.palette[currentToolIdx][0] + ' ' + toolWord;
+  else label = activePalette()[currentToolIdx][0] + ' ' + toolWord;
   $('hint').innerHTML = kind === 'glitter-brush'
     ? '<b>Glitter Brush</b> — tap a colored part to make it sparkle!'
     : '<b>' + label + '</b> — tap the picture to color it in!';
@@ -3371,6 +3392,43 @@ function buildTray(){
       b.addEventListener(ev, () => clearTimeout(speakTimer)));
     tray.appendChild(b);
   });
+  /* Extra colors row (Sheba's request, Godwin 2026-12-02): a "More colors"
+     row under the guide palette, for every tool. Only colors the guide
+     doesn't already have — the guide row stays exactly as it was. */
+  const guideLen = currentPage.palette.length;
+  const extras = activePalette().slice(guideLen);
+  let erow = document.querySelector('.extra-row');
+  if (erow) erow.remove();
+  if (extras.length){
+    erow = document.createElement('div');
+    erow.className = 'extra-row';
+    erow.innerHTML = '<div class="tray-label">More colors</div>';
+    const etools = document.createElement('div');
+    etools.className = 'tools';
+    etools.setAttribute('role', 'radiogroup');
+    etools.setAttribute('aria-label', 'Choose an extra color');
+    extras.forEach(([name, hex], j) => {
+      const b = document.createElement('button');
+      b.className = 'tool';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.setAttribute('aria-label', name + ' ' + currentPage.tool);
+      b.title = name;
+      b.innerHTML = toolSVG(currentPage.tool, hex) +
+        '<span class="tool-name">' + name + '</span>';
+      b.addEventListener('click', () => selectTool(b, 'flat', guideLen + j, null));
+      /* Long-press a color to hear its name (QW5: spoken + written names). */
+      let speakTimer = null;
+      b.addEventListener('pointerdown', () => {
+        speakTimer = setTimeout(() => speakColorName(name), 550);
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
+        b.addEventListener(ev, () => clearTimeout(speakTimer)));
+      etools.appendChild(b);
+    });
+    erow.appendChild(etools);
+    tray.parentElement.appendChild(erow);
+  }
   /* Eraser (QW6): fills a region back to clean white paper. */
   const eb = document.createElement('button');
   eb.className = 'tool';
@@ -3836,7 +3894,7 @@ function tapToFill(clientX, clientY){
     /* Re-tapping a region that already has this exact crayon color is a no-op
        (Phase 0 behavior) — it must not count a tap or push an undo step. */
     const d = bctx.getImageData(x, y, 1, 1).data;
-    const [cr, cg, cb] = hexToRgb(currentPage.palette[currentToolIdx][1]);
+    const [cr, cg, cb] = hexToRgb(activePalette()[currentToolIdx][1]);
     if (d[0] === cr && d[1] === cg && d[2] === cb) return;
   }
   const res = floodFillMask(x, y);
@@ -3872,7 +3930,7 @@ function applyFill(res){
      region; a different color starts over at pass 1. */
   const isPassTool = (currentPage.tool === 'pencil' || currentPage.tool === 'watercolor') && currentFillKind === 'flat';
   const isMagic = currentFillKind === 'magic';
-  const [gr, gg, gb] = isMagic ? [0, 0, 0] : hexToRgb(currentPage.palette[currentToolIdx][1]);
+  const [gr, gg, gb] = isMagic ? [0, 0, 0] : hexToRgb(activePalette()[currentToolIdx][1]);
   const w = box.x1 - box.x0 + 1, h = box.y1 - box.y0 + 1;
   const img = bctx.getImageData(box.x0, box.y0, w, h);
   const d = img.data;
