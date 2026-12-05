@@ -2492,18 +2492,22 @@ function showView(id){
   saveScreen(id);
 }
 /* 2026-11-22 (Godwin bug report): pull-to-refresh reloaded the app back to
-   the welcome screen. The current screen is saved to sessionStorage on
-   every navigation, so a reload lands back on the same screen (restored
-   below, at the end of the script). sessionStorage only — the tab's own
-   memory, cleared when the tab closes — and the localStorage progress /
-   profile keys are untouched. The parent area is NEVER saved: the hold-gate
-   must stay in front of it, so a reload from the parent area returns to
-   the screen underneath. The welcome screen clears the saved screen, so a
-   reload from welcome still runs the fresh first-open loading flow. */
-const LS_SCREEN = 'cps-proto:screen';
+   the welcome screen. The current screen is saved on every navigation, so
+   a reload lands back on the same screen (restored below, at the end of
+   the script). 2026-12-04 (Kua-style refresh fix): the saved view moved
+   from sessionStorage to its own localStorage key — sessionStorage is the
+   tab's own memory, cleared when the tab closes, so closing the app and
+   coming back still dropped the child on welcome. The view lives in its
+   own key (never inside the progress / profile data keys). The parent
+   area is NEVER saved: the hold-gate must stay in front of it, so a
+   reload from the parent area returns to the screen underneath. The
+   welcome screen clears the saved view, so a reload from welcome still
+   runs the fresh first-open loading flow. */
+const LS_SCREEN = 'cps-proto:view-v1';
+const LS_SCREEN_LEGACY = 'cps-proto:screen'; /* sessionStorage key, pre-2026-12-04 */
 function saveScreen(id){
   try {
-    if (id === 'welcomeView'){ sessionStorage.removeItem(LS_SCREEN); return; }
+    if (id === 'welcomeView'){ localStorage.removeItem(LS_SCREEN); return; }
     if (id === 'parentView') return; /* never persist the parent area */
     let ctx = null;
     if (id === 'stageDetailView'){
@@ -2516,7 +2520,7 @@ function saveScreen(id){
     } else if (id === 'galleryView'){
       ctx = $('galleryImg').dataset.pageId || $('galleryImg').dataset.doodleId || null;
     }
-    sessionStorage.setItem(LS_SCREEN, JSON.stringify({ view: id, ctx: ctx }));
+    localStorage.setItem(LS_SCREEN, JSON.stringify({ view: id, ctx: ctx }));
   } catch(e){}
 }
 
@@ -5937,7 +5941,16 @@ function applySavedRecord(saved){
 let screenRestored = false;
 (function restoreScreen(){
   let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem(LS_SCREEN) || 'null'); } catch(e){}
+  try { saved = JSON.parse(localStorage.getItem(LS_SCREEN) || 'null'); } catch(e){}
+  /* One-time migration: a tab open across the deploy still holds the old
+     sessionStorage key — honour it once, then clear it, so a child
+     mid-session is not dropped to welcome by the key move. */
+  if (!saved){
+    try {
+      saved = JSON.parse(sessionStorage.getItem(LS_SCREEN_LEGACY) || 'null');
+      sessionStorage.removeItem(LS_SCREEN_LEGACY);
+    } catch(e){}
+  }
   if (!saved || !saved.view || saved.view === 'welcomeView' || saved.view === 'parentView') return;
   loadingDone = true;
   const ov = $('loadOverlay');
